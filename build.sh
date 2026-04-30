@@ -2,4 +2,4 @@
 
 set -xe
 
-gcc -Wall -Wextra -pedantic -ggdb -o huffman main.c
+gcc -Wall -Wextra -pedantic -ggdb -o huffman src/main.c
