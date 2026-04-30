@@ -1,0 +1,8 @@
+*
+
+!*.c
+!*.h
+!*.md
+!build.sh
+!.gitignore
+!LICENSE
