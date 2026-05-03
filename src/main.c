@@ -117,11 +117,6 @@ Node* build_huffman_tree(FILE *f, Arena *arena)
         heap_pop(&heap, &out1);
         heap_pop(&heap, &out2);
 
-        printf("merge %d + %d = %d\n",
-            out1->count,
-            out2->count,
-            out1->count + out2->count);
-
         Node *parent = arena_alloc(arena, sizeof(Node));
         *parent = (Node) {
             .c = 0, 
@@ -138,6 +133,27 @@ Node* build_huffman_tree(FILE *f, Arena *arena)
     fseek(f, 0, SEEK_SET);
 
     return out;
+}
+
+uint32_t crc32(const uint8_t *data, size_t length) 
+{
+    uint32_t crc = 0xFFFFFFFF;
+    const uint32_t polynomial = 0xEDB88320;
+
+    for (size_t i = 0; i < length; i++) 
+    {
+        crc ^= data[i];
+        for (int j = 0; j < 8; j++) 
+        {
+            crc >>= 1;
+            if (crc & 1) 
+            {
+                crc ^= polynomial;
+            }
+        }
+    }
+
+    return ~crc;
 }
 
 void parse_args(int argc, char **argv, ProgramOpts *opts)
@@ -237,7 +253,6 @@ int main(int argc, char **argv)
         StringBuilder sb = {0};
         huffman_build_lookup(root, &sb, arena, lookup);
         sb_free(&sb);
-        huffman_encode(fin, fout, lookup);
 
         Header header = header_stub();
         CodeTable table = {0};
@@ -254,7 +269,12 @@ int main(int argc, char **argv)
             }             
         }
 
+        header.checksum = crc32((uint8_t*) &header, sizeof(Header));
+        fwrite(&header, 1, sizeof(Header), fout);
+
         da_free(&table);
+
+        // huffman_encode(fin, fout, lookup);
     }
 
     arena_free(arena);
