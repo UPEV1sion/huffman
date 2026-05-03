@@ -38,8 +38,14 @@ $ ./huffman -d <file> -o <output>
   flags                 (1 byte)
   symbol_count          (2 bytes)
   original_size         (4 bytes)
+  compressed_size       (4 bytes)
   checksum (CRC32C)     (4 bytes)
 
-[Data]
+[Code Table]
+  repeat symbol_count times:
+     symbol             (1 byte)
+     code_length        (1 byte)
+
+[Bitstream]
   compressed data       (variable)
 ```
