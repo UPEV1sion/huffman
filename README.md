@@ -17,6 +17,7 @@ which produces the `huffman` executable.
 ```console
     -e/--encode     encode a given file
     -d/--decode     decode a given file
+    -r/--raw        store metadata and encoded data seperatly
     -o/--output     specify an output name
 ```
 
@@ -28,3 +29,17 @@ $ ./huffman -e <file> -o <output>
 $ ./huffman -d <file> -o <output>
 ```
 
+## `.huf` file structure packed
+
+```text
+[Header]
+  "HUF1"                (4 bytes)
+  version               (1 byte)
+  flags                 (1 byte)
+  symbol_count          (2 bytes)
+  original_size         (4 bytes)
+  checksum (CRC32C)     (4 bytes)
+
+[Data]
+  compressed data       (variable)
+```
