@@ -6,6 +6,7 @@
 
 #include "da.h"
 
+#include <stdint.h>
 #include <assert.h>
 #include <string.h>
 #include <stdio.h>
@@ -30,11 +31,25 @@ struct Node {
     Node *l, *r;
 };
 
+typedef struct __attribute__((packed)) {
+    char magic[4];
+    uint8_t version;
+    uint8_t flags;
+    uint16_t symbol_count;
+    uint32_t orignal_size;
+    uint32_t compressed_size;
+    uint32_t checksum;
+} Header;
+
+typedef struct __attribute__((packed)) {
+    uint8_t symbol, code_len;
+} TableEntry;
+
 typedef struct {
     size_t count;
     size_t capacity;
-    char *items;
-} StringBuilder;
+    TableEntry *items;
+} CodeTable;
 
 int cmp_node(const void *a, const void *b)
 {
@@ -188,6 +203,15 @@ void huffman_encode(FILE *fin, FILE *fout, char **lookup)
     }
 }
 
+Header header_stub(void)
+{
+    return (Header) {
+        .magic = "HUF1",
+        .version = 0x01,
+        .flags = 0,
+    };
+}
+
 int main(int argc, char **argv)
 {
     const char *program = shift_args(argc, argv);
@@ -201,7 +225,7 @@ int main(int argc, char **argv)
     parse_args(argc, argv, &opts);
 
     FILE *fin  = fopen(opts.input, "r");
-    const char *output = opts.output ? opts.output : "huffman.out";
+    const char *output = opts.output ? opts.output : "out.huf";
     FILE *fout = fopen(output, "wb");
     Arena *arena = arena_new();
 
@@ -209,10 +233,28 @@ int main(int argc, char **argv)
 
     if(opts.mode == ENCODE)
     {
+        char *lookup[ALPH_SIZE] = {0};
         StringBuilder sb = {0};
-        char *lookup[ALPH_SIZE];
         huffman_build_lookup(root, &sb, arena, lookup);
+        sb_free(&sb);
         huffman_encode(fin, fout, lookup);
+
+        Header header = header_stub();
+        CodeTable table = {0};
+        for(size_t i = 0; i < ARRAY_LEN(lookup); ++i)
+        {
+            if(lookup[i])
+            {
+                TableEntry entry = {
+                    .symbol = (uint8_t) i, 
+                    .code_len = strlen(lookup[i]),
+                };
+                da_append(&table, entry);
+                header.symbol_count++;
+            }             
+        }
+
+        da_free(&table);
     }
 
     arena_free(arena);
