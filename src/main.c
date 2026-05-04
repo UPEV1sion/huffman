@@ -4,6 +4,9 @@
 #define ARENA_IMPLEMENTATION
 #include "arena.h"
 
+#define CRC32_IMPLEMENTATION
+#include "crc32.h"
+
 #include "da.h"
 
 #include <stdint.h>
@@ -50,6 +53,12 @@ typedef struct {
     size_t capacity;
     TableEntry *items;
 } CodeTable;
+
+typedef struct {
+    size_t count;
+    size_t capacity;
+    uint8_t *items;
+} BitBuilder;
 
 int cmp_node(const void *a, const void *b)
 {
@@ -135,25 +144,45 @@ Node* build_huffman_tree(FILE *f, Arena *arena)
     return out;
 }
 
-uint32_t crc32(const uint8_t *data, size_t length) 
-{
-    uint32_t crc = 0xFFFFFFFF;
-    const uint32_t polynomial = 0xEDB88320;
 
-    for (size_t i = 0; i < length; i++) 
+void huffman_encode(FILE *fin, BitBuilder *encoded, char **lookup)
+{
+    uint8_t byte = 0;
+    int bc = 0;
+
+    int c;
+    while ((c = fgetc(fin)) != EOF)
     {
-        crc ^= data[i];
-        for (int j = 0; j < 8; j++) 
+        const char *bits = lookup[c];
+        while (*bits)
         {
-            crc >>= 1;
-            if (crc & 1) 
+            byte = (byte << 1) | (*bits == '1');
+            bc++;
+
+            if (bc == 8)
             {
-                crc ^= polynomial;
+                da_append(encoded, byte);
+                byte = 0;
+                bc = 0;
             }
+            bits++;
         }
     }
 
-    return ~crc;
+    if (bc > 0)
+    {
+        byte <<= (8 - bc);
+        da_append(encoded, byte);
+    }
+}
+
+Header header_stub(void)
+{
+    return (Header) {
+        .magic = {'H','U','F','1'},
+        .version = 0x01,
+        .flags = 0,
+    };
 }
 
 void parse_args(int argc, char **argv, ProgramOpts *opts)
@@ -196,38 +225,6 @@ void parse_args(int argc, char **argv, ProgramOpts *opts)
     }
 }
 
-void huffman_encode(FILE *fin, FILE *fout, char **lookup)
-{
-    size_t bc = 0;
-    int ch = 0;
-    int c;
-    while((c = fgetc(fin)) != EOF)
-    {
-        const char *bits = lookup[c];
-        while(*bits)
-        {
-            ch = (ch << 1) | (*bits == '1');
-            bc++;
-            if(bc == sizeof(ch) * 8)
-            {
-                fputc(ch, fout);
-                bc = 0;
-                ch = 0;
-            }
-            bits++;
-        }
-    }
-}
-
-Header header_stub(void)
-{
-    return (Header) {
-        .magic = "HUF1",
-        .version = 0x01,
-        .flags = 0,
-    };
-}
-
 int main(int argc, char **argv)
 {
     const char *program = shift_args(argc, argv);
@@ -240,7 +237,7 @@ int main(int argc, char **argv)
     ProgramOpts opts = {0};
     parse_args(argc, argv, &opts);
 
-    FILE *fin  = fopen(opts.input, "r");
+    FILE *fin  = fopen(opts.input, "rb");
     const char *output = opts.output ? opts.output : "out.huf";
     FILE *fout = fopen(output, "wb");
     Arena *arena = arena_new();
@@ -268,13 +265,17 @@ int main(int argc, char **argv)
                 header.symbol_count++;
             }             
         }
-
-        header.checksum = crc32((uint8_t*) &header, sizeof(Header));
-        fwrite(&header, 1, sizeof(Header), fout);
-
         da_free(&table);
 
-        // huffman_encode(fin, fout, lookup);
+        header.checksum = crc32((uint8_t*) &header, sizeof(Header) - 4, 0);
+        fwrite(&header, 1, sizeof(Header), fout);
+
+        BitBuilder encoded = {0};
+        huffman_encode(fin, &encoded, lookup);
+        printf("encoded.count = %zu\n", encoded.count);
+        header.checksum = crc32((uint8_t *) encoded.items, encoded.count, header.checksum);
+        printf("%x\n", header.checksum);
+        fwrite(encoded.items, 1, encoded.count, fout);
     }
 
     arena_free(arena);
