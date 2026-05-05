@@ -96,7 +96,7 @@ void huffman_build_lookup(const Node *root, StringBuilder *sb, Arena *arena, cha
     sb->count--;
 }
 
-Node* build_huffman_tree(StringView sv, Arena *arena)
+Node* build_huffman_tree(const StringView sv, Arena *arena)
 {
     Heap(Node*) heap = {
         .cmp = cmp_node
@@ -260,8 +260,7 @@ Header make_header(const size_t original_size,
     };
 }
 
-
-void encode(StringView input, Arena *arena, FILE *fout)
+void encode(const StringView input, Arena *arena, FILE *fout)
 {
     const Node *root = build_huffman_tree(input, arena);
 
@@ -270,9 +269,8 @@ void encode(StringView input, Arena *arena, FILE *fout)
     huffman_build_lookup(root, &sb, arena, lookup);
     sb_free(&sb);
 
-    CodeTable table = build_code_table(lookup, ARRAY_LEN(lookup));
-
-    BitBuilder encoded = huffman_encode(input, lookup);
+    const CodeTable table = build_code_table(lookup, ARRAY_LEN(lookup));
+    const BitBuilder encoded = huffman_encode(input, lookup);
 
     const Header header = make_header(
         input.len,
@@ -300,19 +298,19 @@ int cmp_entry(const void *a, const void *b)
     return ea->symbol - eb->symbol;
 }
 
-Node* build_decoding_tree(TableEntry *entries, const size_t entry_len, Arena *arena)
+Node* build_decoding_tree(const TableEntry *entries, const size_t entry_len, Arena *arena)
 {
     Node *root = arena_alloc(arena, sizeof(Node)); 
     memset(root, 0, sizeof(Node));
 
     for(size_t i = 0; i < entry_len; ++i)
     {
-        TableEntry entry = entries[i];
+        const TableEntry entry = entries[i];
         Node *cur = root;
 
         for(int j = (int) entry.code_len - 1; j >= 0; --j)
         {
-            const int bit = (entry.code >> j) & 1;
+            const uint32_t bit = (entry.code >> j) & 1;
             if(bit == 0)
             {
                 if(!cur->l)
@@ -345,10 +343,10 @@ void huffman_decode(
         const uint8_t *data, 
         const size_t data_len, 
         const size_t original_size, 
-        Node *root, 
+        const Node *root,
         StringBuilder *sb)
 {
-    Node *c = root;
+    const Node *c = root;
     for(size_t i = 0; i < data_len; ++i)
     {
         const uint8_t byte = data[i];
@@ -376,9 +374,9 @@ void huffman_decode(
     }
 }
 
-void decode(StringView input, Arena *arena, FILE *fout)
+void decode(const StringView input, Arena *arena, FILE *fout)
 {
-    Header *header = (Header *) input.str;
+    const Header *header = (Header *) input.str;
     const uint8_t *data = (uint8_t *) (input.str + sizeof(Header) + (sizeof(TableEntry) * header->symbol_count));
     const uint32_t crc = crc32(data, header->compressed_size, 0);
     if(crc != header->checksum)
