@@ -7,6 +7,7 @@
 #define CRC32_IMPLEMENTATION
 #include "crc32.h"
 
+#define DA_IMPLEMENTATION
 #include "da.h"
 
 #include <stdint.h>
@@ -92,17 +93,16 @@ void huffman_build_lookup(const Node *root, StringBuilder *sb, Arena *arena, cha
     sb->count--;
 }
 
-Node* build_huffman_tree(FILE *f, Arena *arena)
+Node* build_huffman_tree(StringView sv, Arena *arena)
 {
     Heap(Node*) heap = {
         .cmp = cmp_node
     };
 
     int freq[ALPH_SIZE] = {0};
-    int c;
-    while((c = fgetc(f)) != EOF)
+    for(size_t i = 0; i < sv.len; ++i)
     {
-        freq[c]++;
+        freq[(unsigned char) sv.str[i]]++;
     }
 
     for(size_t i = 0; i < ARRAY_LEN(freq); ++i)
@@ -139,20 +139,37 @@ Node* build_huffman_tree(FILE *f, Arena *arena)
     Node *out;
     heap_pop(&heap, &out);
     heap_free(&heap);
-    fseek(f, 0, SEEK_SET);
 
     return out;
 }
 
-
-void huffman_encode(FILE *fin, BitBuilder *encoded, char **lookup)
+CodeTable build_code_table(char **lookup, const size_t lookup_len)
 {
+    CodeTable table = {0};
+    for(size_t i = 0; i < lookup_len; ++i)
+    {
+        if(lookup[i])
+        {
+            TableEntry entry = {
+                .symbol = (uint8_t) i, 
+                .code_len = strlen(lookup[i]),
+            };
+            da_append(&table, entry);
+        }             
+    }
+
+    return table;
+}
+
+BitBuilder huffman_encode(const StringView input, char **lookup)
+{
+    BitBuilder encoded = {0};
     uint8_t byte = 0;
     int bc = 0;
 
-    int c;
-    while ((c = fgetc(fin)) != EOF)
+    for(size_t i = 0; i < input.len; ++i)
     {
+        const int c = (unsigned char) input.str[i];
         const char *bits = lookup[c];
         while (*bits)
         {
@@ -161,7 +178,7 @@ void huffman_encode(FILE *fin, BitBuilder *encoded, char **lookup)
 
             if (bc == 8)
             {
-                da_append(encoded, byte);
+                da_append(&encoded, byte);
                 byte = 0;
                 bc = 0;
             }
@@ -172,16 +189,25 @@ void huffman_encode(FILE *fin, BitBuilder *encoded, char **lookup)
     if (bc > 0)
     {
         byte <<= (8 - bc);
-        da_append(encoded, byte);
+        da_append(&encoded, byte);
     }
+
+    return encoded;
 }
 
-Header header_stub(void)
+Header make_header(const size_t original_size,
+                   const size_t compressed_size,
+                   const size_t symbol_count,
+                   const uint32_t checksum)
 {
     return (Header) {
         .magic = {'H','U','F','1'},
         .version = 0x01,
         .flags = 0,
+        .symbol_count = (uint16_t)symbol_count,
+        .orignal_size = (uint32_t)original_size,
+        .compressed_size = (uint32_t)compressed_size,
+        .checksum = checksum,
     };
 }
 
@@ -225,6 +251,37 @@ void parse_args(int argc, char **argv, ProgramOpts *opts)
     }
 }
 
+void encode(StringView input, Arena *arena, FILE *fout)
+{
+    const Node *root = build_huffman_tree(input, arena);
+
+    char *lookup[ALPH_SIZE] = {0};
+    StringBuilder sb = {0};
+    huffman_build_lookup(root, &sb, arena, lookup);
+    sb_free(&sb);
+
+    CodeTable table = build_code_table(lookup, ARRAY_LEN(lookup));
+
+    BitBuilder encoded = huffman_encode(input, lookup);
+    printf("encoded.count = %zu\n", encoded.count);
+
+    const Header header = make_header(
+        input.len,
+        encoded.count,
+        table.count,
+        crc32((uint8_t *)encoded.items, encoded.count, 0)
+    );
+
+    printf("%x\n", header.checksum);
+
+    fwrite(&header, 1, sizeof(Header), fout);
+    fwrite(table.items, sizeof(*table.items), table.count, fout);
+    fwrite(encoded.items, 1, encoded.count, fout);
+
+    da_free(&table);
+    da_free(&encoded);
+}
+
 int main(int argc, char **argv)
 {
     const char *program = shift_args(argc, argv);
@@ -234,53 +291,29 @@ int main(int argc, char **argv)
         return 1;
     }
 
+    Arena *arena = arena_new();
+
     ProgramOpts opts = {0};
     parse_args(argc, argv, &opts);
 
-    FILE *fin  = fopen(opts.input, "rb");
     const char *output = opts.output ? opts.output : "out.huf";
     FILE *fout = fopen(output, "wb");
-    Arena *arena = arena_new();
 
-    Node *root = build_huffman_tree(fin, arena);
+    const StringBuilder input = sb_from_file(opts.input);
 
     if(opts.mode == ENCODE)
     {
-        char *lookup[ALPH_SIZE] = {0};
-        StringBuilder sb = {0};
-        huffman_build_lookup(root, &sb, arena, lookup);
-        sb_free(&sb);
-
-        Header header = header_stub();
-        CodeTable table = {0};
-        for(size_t i = 0; i < ARRAY_LEN(lookup); ++i)
-        {
-            if(lookup[i])
-            {
-                TableEntry entry = {
-                    .symbol = (uint8_t) i, 
-                    .code_len = strlen(lookup[i]),
-                };
-                da_append(&table, entry);
-                header.symbol_count++;
-            }             
-        }
-        da_free(&table);
-
-        header.checksum = crc32((uint8_t*) &header, sizeof(Header) - 4, 0);
-        fwrite(&header, 1, sizeof(Header), fout);
-
-        BitBuilder encoded = {0};
-        huffman_encode(fin, &encoded, lookup);
-        printf("encoded.count = %zu\n", encoded.count);
-        header.checksum = crc32((uint8_t *) encoded.items, encoded.count, header.checksum);
-        printf("%x\n", header.checksum);
-        fwrite(encoded.items, 1, encoded.count, fout);
+        encode(sv_from_sb(input), arena, fout);
+    }
+    else if(opts.mode == DECODE)
+    {
+        
     }
 
-    arena_free(arena);
-    fclose(fin);
+    sb_free(&input);
     fclose(fout);
+
+    arena_free(arena);
 
     return 0;
 }

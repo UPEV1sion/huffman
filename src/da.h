@@ -114,14 +114,14 @@ typedef struct {
 #define SV_ARG(sv) (int) sv.len, sv.str
 
 StringBuilder sb_from_cstr(const char *str);
-StringBuilder sb_from_sv(const StringView sv);
+StringBuilder sb_from_sv(StringView sv);
 StringBuilder sb_from_file(const char *path);
 int sb_append_file(StringBuilder *sb, const char *path);
 void sb_append(StringBuilder *sb, const char *str);
 #define sb_free da_free
 
-StringView sv_from_sb(const StringBuilder sb);
-StringView sv_chop_by_char(StringView *sv, const char delim);
+StringView sv_from_sb(StringBuilder sb);
+StringView sv_chop_by_char(StringView *sv, char delim);
 StringView sv_chop_by_set(StringView *sv, const char *set);
 StringView sv_trim(StringView sv);
 StringView sv_take_while(StringView *sv, int (*p)(int));

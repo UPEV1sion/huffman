@@ -33,19 +33,19 @@ $ ./huffman -d <file> -o <output>
 
 ```text
 [Header]
-  "HUF1"                (4 bytes)
-  version               (1 byte)
-  flags                 (1 byte)
-  symbol_count          (2 bytes)
-  original_size         (4 bytes)
-  compressed_size       (4 bytes)
-  checksum (CRC32C)     (4 bytes)
+  "HUF1"                            (4 bytes)
+  version                           (1 byte)
+  flags                             (1 byte)
+  symbol_count                      (2 bytes)
+  original_size                     (4 bytes)
+  compressed_size                   (4 bytes)
+  checksum (CRC32, bitstream only)  (4 bytes)
 
 [Code Table]
   repeat symbol_count times:
-     symbol             (1 byte)
-     code_length        (1 byte)
+     symbol                         (1 byte)
+     code_length                    (1 byte)
 
 [Bitstream]
-  compressed data       (variable)
+  compressed data                   (variable)
 ```
