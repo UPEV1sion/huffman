@@ -1,7 +1,6 @@
 #ifndef CRC32_H_
 #define CRC32_H_
 
-
 uint32_t crc32(const uint8_t *buf, size_t len, const uint32_t init);
 
 #endif // CRC32_H_

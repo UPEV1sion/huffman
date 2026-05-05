@@ -179,7 +179,7 @@ void dump_tree_dot(const Node *root)
     printf("}\n");
 }
 
-uint32_t pack_bits(const char *bits)
+uint32_t bits_to_u32(const char *bits)
 {
     uint32_t ret = 0;
     while (*bits)
@@ -191,7 +191,7 @@ uint32_t pack_bits(const char *bits)
     return ret;
 }
 
-CodeTable build_code_table(char **lookup, const size_t lookup_len)
+CodeTable serialize_huffman_codes(char **lookup, const size_t lookup_len)
 {
     CodeTable table = {0};
     for(size_t i = 0; i < lookup_len; ++i)
@@ -201,7 +201,7 @@ CodeTable build_code_table(char **lookup, const size_t lookup_len)
             TableEntry entry = {
                 .symbol = (uint8_t) i, 
                 .code_len = strlen(lookup[i]),
-                .code = pack_bits(lookup[i]),
+                .code = bits_to_u32(lookup[i]),
             };
             da_append(&table, entry);
         }             
@@ -269,7 +269,7 @@ void encode(const StringView input, Arena *arena, FILE *fout)
     huffman_build_lookup(root, &sb, arena, lookup);
     sb_free(&sb);
 
-    const CodeTable table = build_code_table(lookup, ARRAY_LEN(lookup));
+    const CodeTable table = serialize_huffman_codes(lookup, ARRAY_LEN(lookup));
     const BitBuilder encoded = huffman_encode(input, lookup);
 
     const Header header = make_header(
