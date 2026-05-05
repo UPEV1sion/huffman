@@ -29,7 +29,7 @@ $ ./huffman -e <file> -o <output>
 $ ./huffman -d <file> -o <output>
 ```
 
-## `.huf` file structure packed
+## `.huf` file structure explained
 
 ```text
 [Header]
@@ -45,6 +45,7 @@ $ ./huffman -d <file> -o <output>
   repeat symbol_count times:
      symbol                         (1 byte)
      code_length                    (1 byte)
+     code                           (4 bytes)
 
 [Bitstream]
   compressed data                   (variable)
