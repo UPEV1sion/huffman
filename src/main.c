@@ -13,6 +13,7 @@
 #include <stdint.h>
 #include <assert.h>
 #include <string.h>
+#include <ctype.h>
 #include <stdio.h>
 
 #define ALPH_SIZE 256
@@ -40,13 +41,15 @@ typedef struct __attribute__((packed)) {
     uint8_t version;
     uint8_t flags;
     uint16_t symbol_count;
-    uint32_t orignal_size;
+    uint32_t original_size;
     uint32_t compressed_size;
     uint32_t checksum;
 } Header;
 
 typedef struct __attribute__((packed)) {
-    uint8_t symbol, code_len;
+    uint8_t symbol;
+    uint8_t code_len;
+    uint32_t code;
 } TableEntry;
 
 typedef struct {
@@ -143,6 +146,51 @@ Node* build_huffman_tree(StringView sv, Arena *arena)
     return out;
 }
 
+void dump_tree_dot_impl(const Node *root)
+{
+    if (!root) return;
+
+    printf("  \"%p\" [label=\"%c:%d\"];\n",
+           (void*)root,
+           isprint((unsigned char)root->c) && root->c != '"' ? root->c : '.',
+           root->count);
+
+    if (root->l)
+    {
+        printf("  \"%p\" -> \"%p\" [label=\"0\"];\n",
+               (void*)root,
+               (void*)root->l);
+        dump_tree_dot_impl(root->l);
+    }
+
+    if (root->r)
+    {
+        printf("  \"%p\" -> \"%p\" [label=\"1\"];\n",
+               (void*)root,
+               (void*)root->r);
+        dump_tree_dot_impl(root->r);
+    }
+}
+
+void dump_tree_dot(const Node *root)
+{
+    printf("digraph Tree {\n");
+    dump_tree_dot_impl(root);
+    printf("}\n");
+}
+
+uint32_t pack_bits(const char *bits)
+{
+    uint32_t ret = 0;
+    while (*bits)
+    {
+        ret = (ret << 1) | (*bits == '1');
+        bits++;
+    }
+
+    return ret;
+}
+
 CodeTable build_code_table(char **lookup, const size_t lookup_len)
 {
     CodeTable table = {0};
@@ -153,6 +201,7 @@ CodeTable build_code_table(char **lookup, const size_t lookup_len)
             TableEntry entry = {
                 .symbol = (uint8_t) i, 
                 .code_len = strlen(lookup[i]),
+                .code = pack_bits(lookup[i]),
             };
             da_append(&table, entry);
         }             
@@ -205,10 +254,148 @@ Header make_header(const size_t original_size,
         .version = 0x01,
         .flags = 0,
         .symbol_count = (uint16_t)symbol_count,
-        .orignal_size = (uint32_t)original_size,
+        .original_size = (uint32_t)original_size,
         .compressed_size = (uint32_t)compressed_size,
         .checksum = checksum,
     };
+}
+
+
+void encode(StringView input, Arena *arena, FILE *fout)
+{
+    const Node *root = build_huffman_tree(input, arena);
+
+    char *lookup[ALPH_SIZE] = {0};
+    StringBuilder sb = {0};
+    huffman_build_lookup(root, &sb, arena, lookup);
+    sb_free(&sb);
+
+    CodeTable table = build_code_table(lookup, ARRAY_LEN(lookup));
+
+    BitBuilder encoded = huffman_encode(input, lookup);
+
+    const Header header = make_header(
+        input.len,
+        encoded.count,
+        table.count,
+        crc32((uint8_t *)encoded.items, encoded.count, 0)
+    );
+
+    fwrite(&header, 1, sizeof(Header), fout);
+    fwrite(table.items, sizeof(*table.items), table.count, fout);
+    fwrite(encoded.items, 1, encoded.count, fout);
+
+    da_free(&table);
+    da_free(&encoded);
+}
+
+int cmp_entry(const void *a, const void *b)
+{
+    const TableEntry *ea = a;
+    const TableEntry *eb = b;
+
+    if (ea->code_len != eb->code_len)
+        return ea->code_len - eb->code_len;
+
+    return ea->symbol - eb->symbol;
+}
+
+Node* build_decoding_tree(TableEntry *entries, const size_t entry_len, Arena *arena)
+{
+    Node *root = arena_alloc(arena, sizeof(Node)); 
+    memset(root, 0, sizeof(Node));
+
+    for(size_t i = 0; i < entry_len; ++i)
+    {
+        TableEntry entry = entries[i];
+        Node *cur = root;
+
+        for(int j = (int) entry.code_len - 1; j >= 0; --j)
+        {
+            const int bit = (entry.code >> j) & 1;
+            if(bit == 0)
+            {
+                if(!cur->l)
+                {
+                    cur->l = arena_alloc(arena, sizeof(Node));
+                    memset(cur->l, 0, sizeof(Node));
+                }
+
+                cur = cur->l;
+            }
+            else
+            {
+                if(!cur->r)
+                {
+                    cur->r = arena_alloc(arena, sizeof(Node));
+                    memset(cur->r, 0, sizeof(Node));
+                }
+
+                cur = cur->r;
+            }
+        }
+
+        cur->c = entry.symbol;
+    }
+
+    return root;
+}
+
+void huffman_decode(
+        const uint8_t *data, 
+        const size_t data_len, 
+        const size_t original_size, 
+        Node *root, 
+        StringBuilder *sb)
+{
+    Node *c = root;
+    for(size_t i = 0; i < data_len; ++i)
+    {
+        const uint8_t byte = data[i];
+        for(int b = 7; b >= 0; --b)
+        {
+            const uint8_t bit = (byte >> b) & 1; 
+
+            c = bit ? c->r : c->l;
+
+            if (!c->l && !c->r)
+            {
+                da_append(sb, (char)c->c);
+
+                if (sb->count == original_size)
+                    return;
+
+                c = root;
+            }
+        } 
+    }
+
+    if (!c->l && !c->r)
+    {
+        da_append(sb, (char)c->c);
+    }
+}
+
+void decode(StringView input, Arena *arena, FILE *fout)
+{
+    Header *header = (Header *) input.str;
+    const uint8_t *data = (uint8_t *) (input.str + sizeof(Header) + (sizeof(TableEntry) * header->symbol_count));
+    const uint32_t crc = crc32(data, header->compressed_size, 0);
+    if(crc != header->checksum)
+    {
+        fprintf(stderr, "ERROR: data has been altered!");    
+        exit(1);
+    }
+
+    TableEntry *entries = (TableEntry *) (input.str + sizeof(Header));
+    qsort(entries, header->symbol_count, sizeof(TableEntry), cmp_entry);
+    Node *root = build_decoding_tree(entries, header->symbol_count, arena);
+    StringBuilder sb = {0};
+    huffman_decode(data, header->compressed_size, header->original_size, root, &sb);
+    
+    fwrite(sb.items, 1, sb.count, fout);
+
+    da_free(&sb);    
 }
 
 void parse_args(int argc, char **argv, ProgramOpts *opts)
@@ -251,37 +438,6 @@ void parse_args(int argc, char **argv, ProgramOpts *opts)
     }
 }
 
-void encode(StringView input, Arena *arena, FILE *fout)
-{
-    const Node *root = build_huffman_tree(input, arena);
-
-    char *lookup[ALPH_SIZE] = {0};
-    StringBuilder sb = {0};
-    huffman_build_lookup(root, &sb, arena, lookup);
-    sb_free(&sb);
-
-    CodeTable table = build_code_table(lookup, ARRAY_LEN(lookup));
-
-    BitBuilder encoded = huffman_encode(input, lookup);
-    printf("encoded.count = %zu\n", encoded.count);
-
-    const Header header = make_header(
-        input.len,
-        encoded.count,
-        table.count,
-        crc32((uint8_t *)encoded.items, encoded.count, 0)
-    );
-
-    printf("%x\n", header.checksum);
-
-    fwrite(&header, 1, sizeof(Header), fout);
-    fwrite(table.items, sizeof(*table.items), table.count, fout);
-    fwrite(encoded.items, 1, encoded.count, fout);
-
-    da_free(&table);
-    da_free(&encoded);
-}
-
 int main(int argc, char **argv)
 {
     const char *program = shift_args(argc, argv);
@@ -307,7 +463,7 @@ int main(int argc, char **argv)
     }
     else if(opts.mode == DECODE)
     {
-        
+        decode(sv_from_sb(input), arena, fout);        
     }
 
     sb_free(&input);
